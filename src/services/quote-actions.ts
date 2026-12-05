@@ -121,6 +121,8 @@ export async function saveQuoteToDatabase(input: SaveQuoteInput): Promise<SaveQu
                 position: idx + 1,
                 partNumber: it.partNumber,
                 description: it.description,
+                additionalDetails: input.rawItems[idx]?.additionalDetails || null,
+                imageUrl: input.rawItems[idx]?.imageUrl || null,
                 quantity: it.quantity,
                 baseUnitCostUsd: it.baseUnitCostUsd,
                 proratedFreightUsd: it.proratedFreightUnitUsd,

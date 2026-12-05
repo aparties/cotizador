@@ -9,6 +9,8 @@ export interface RawItemInput {
   id: string;
   partNumber: string;
   description: string;
+  additionalDetails?: string;
+  imageUrl?: string;
   quantity: number;
   baseUnitCostUsd: number;
   baseUnitCostPen?: number; // Costo ingresado en Soles (PEN S/.)
@@ -32,6 +34,8 @@ export interface CalculatedItem {
   id: string;
   partNumber: string;
   description: string;
+  additionalDetails?: string;
+  imageUrl?: string;
   quantity: number;
   baseUnitCostUsd: number;
   hsCode: string; // Subpartida Nacional SUNAT
@@ -155,6 +159,8 @@ export function calculateQuote(
       id: item.id,
       partNumber: item.partNumber || '',
       description: item.description || '',
+      additionalDetails: item.additionalDetails || '',
+      imageUrl: item.imageUrl || '',
       quantity: qty,
       baseUnitCostUsd: Number((item.baseUnitCostUsd || 0).toFixed(4)),
       hsCode: effectiveHsCode,

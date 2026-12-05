@@ -115,6 +115,8 @@ model QuoteItem {
 
   partNumber            String        @db.Text
   description           String        @db.Text
+  additionalDetails     String?       @db.Text
+  imageUrl              String?       @db.Text
   quantity              Int           @default(1)
 
   baseUnitCostUsd       Decimal       @db.Decimal(12, 4)

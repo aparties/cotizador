@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { CalculatedItem, RawItemInput, MARGIN_PROFILES, CalculationOrigin } from '@/services/pricing-engine';
-import { Trash2, Plus, Check, Percent } from 'lucide-react';
+import { Trash2, Plus, Percent, List, ListOrdered, ImagePlus, X, FileText, ChevronUp } from 'lucide-react';
 import { ProductAutocomplete } from './ProductAutocomplete';
 import { classifySunatTariff } from '@/utils/sunat-tariffs';
 
@@ -34,6 +34,134 @@ export function QuoteItemsTable({
   onCostCurrencyChange,
 }: Props) {
   const [customMarkup, setCustomMarkup] = useState('');
+  const [expandedDetails, setExpandedDetails] = useState<Record<string, boolean>>({});
+  const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const toggleDetails = (id: string) => {
+    setExpandedDetails((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const formatListLines = (text: string, mode: 'bullets' | 'numbers'): string => {
+    if (!text.trim()) {
+      return mode === 'bullets' ? '• ' : '1. ';
+    }
+    const lines = text.split('\n');
+    const nonEmpty = lines.filter((l) => l.trim().length > 0);
+    if (mode === 'bullets') {
+      const allBulleted = nonEmpty.length > 0 && nonEmpty.every((l) => /^\s*[•\-*]\s/.test(l));
+      return lines
+        .map((l) => {
+          const stripped = l.replace(/^\s*(?:[•\-*]|\d+\.)\s*/, '');
+          if (!stripped.trim() && !l.trim()) return '';
+          return allBulleted ? stripped : `• ${stripped}`;
+        })
+        .join('\n');
+    } else {
+      const allNumbered = nonEmpty.length > 0 && nonEmpty.every((l) => /^\s*\d+\.\s/.test(l));
+      let counter = 1;
+      return lines
+        .map((l) => {
+          const stripped = l.replace(/^\s*(?:[•\-*]|\d+\.)\s*/, '');
+          if (!stripped.trim() && !l.trim()) return '';
+          return allNumbered ? stripped : `${counter++}. ${stripped}`;
+        })
+        .join('\n');
+    }
+  };
+
+  const handleDetailsKeyDown = (
+    e: React.KeyboardEvent<HTMLTextAreaElement>,
+    itemId: string,
+    currentVal: string
+  ) => {
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    const target = e.currentTarget;
+    const start = target.selectionStart;
+    const end = target.selectionEnd;
+    const before = currentVal.slice(0, start);
+    const after = currentVal.slice(end);
+    const currentLine = before.split('\n').pop() || '';
+
+    const bulletMatch = currentLine.match(/^(\s*[•\-*]\s)(.*)$/);
+    const numMatch = currentLine.match(/^(\s*)(\d+)\.\s(.*)$/);
+
+    if (bulletMatch) {
+      e.preventDefault();
+      if (!bulletMatch[2].trim()) {
+        // Empty bullet line -> remove bullet prefix
+        const newBefore = before.slice(0, before.length - currentLine.length);
+        const next = newBefore + after;
+        onUpdateItem(itemId, { additionalDetails: next });
+        setTimeout(() => {
+          target.selectionStart = target.selectionEnd = newBefore.length;
+        }, 0);
+      } else {
+        const insertion = `\n${bulletMatch[1]}`;
+        const next = before + insertion + after;
+        onUpdateItem(itemId, { additionalDetails: next });
+        setTimeout(() => {
+          target.selectionStart = target.selectionEnd = start + insertion.length;
+        }, 0);
+      }
+    } else if (numMatch) {
+      e.preventDefault();
+      if (!numMatch[3].trim()) {
+        const newBefore = before.slice(0, before.length - currentLine.length);
+        const next = newBefore + after;
+        onUpdateItem(itemId, { additionalDetails: next });
+        setTimeout(() => {
+          target.selectionStart = target.selectionEnd = newBefore.length;
+        }, 0);
+      } else {
+        const nextNum = parseInt(numMatch[2], 10) + 1;
+        const insertion = `\n${numMatch[1]}${nextNum}. `;
+        const next = before + insertion + after;
+        onUpdateItem(itemId, { additionalDetails: next });
+        setTimeout(() => {
+          target.selectionStart = target.selectionEnd = start + insertion.length;
+        }, 0);
+      }
+    }
+  };
+
+  const handleImageUpload = (itemId: string, file: File) => {
+    if (!file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const dataUrl = ev.target?.result as string;
+      if (!dataUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        const MAX_SIZE = 140;
+        let { width, height } = img;
+        if (width > MAX_SIZE || height > MAX_SIZE) {
+          if (width > height) {
+            height = Math.round((height * MAX_SIZE) / width);
+            width = MAX_SIZE;
+          } else {
+            width = Math.round((width * MAX_SIZE) / height);
+            height = MAX_SIZE;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          const compressed =
+            file.type === 'image/png'
+              ? canvas.toDataURL('image/png')
+              : canvas.toDataURL('image/jpeg', 0.82);
+          onUpdateItem(itemId, { imageUrl: compressed });
+        } else {
+          onUpdateItem(itemId, { imageUrl: dataUrl });
+        }
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleApplyCustom = () => {
     const val = parseFloat(customMarkup);
@@ -196,7 +324,7 @@ export function QuoteItemsTable({
 
               return (
                 <tr key={calc.id} className="group hover:bg-[#081a14]/40 transition-colors">
-                  <td className="py-2.5 pl-2">
+                  <td className="py-2.5 pl-2 align-top">
                     <ProductAutocomplete
                       value={raw.partNumber}
                       onChange={(val) => {
@@ -220,7 +348,7 @@ export function QuoteItemsTable({
                     />
                   </td>
 
-                  <td className="py-2.5">
+                  <td className="py-2.5 align-top">
                     <input
                       type="text"
                       value={raw.description}
@@ -235,9 +363,123 @@ export function QuoteItemsTable({
                       }}
                       className="w-full min-w-[200px] rounded-xl border border-transparent bg-transparent px-2 py-1 text-slate-300 hover:border-[#1d4034] focus:border-[#57cc99] focus:bg-[#081a14] focus:outline-none"
                     />
+
+                    {/* Opciones por fila: Detalles adicionales + Imagen pequeña */}
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 px-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleDetails(calc.id)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium border transition-colors ${
+                          raw.additionalDetails?.trim()
+                            ? 'border-[#57cc99]/50 bg-[#57cc99]/15 text-[#57cc99]'
+                            : 'border-[#1d4034] bg-[#081a14]/70 text-[#a8b5b0] hover:border-[#57cc99]/40 hover:text-white'
+                        }`}
+                        title="Agregar o editar detalles adicionales (lista con viñetas o números)"
+                      >
+                        <FileText className="h-2.5 w-2.5" />
+                        {expandedDetails[calc.id]
+                          ? 'Ocultar detalles'
+                          : raw.additionalDetails?.trim()
+                          ? 'Editar detalles'
+                          : '+ Detalles'}
+                      </button>
+
+                      <input
+                        ref={(el) => {
+                          fileInputRefs.current[calc.id] = el;
+                        }}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            handleImageUpload(calc.id, file);
+                          }
+                          e.target.value = '';
+                        }}
+                      />
+
+                      {raw.imageUrl ? (
+                        <div className="inline-flex items-center gap-1 rounded-full border border-[#57cc99]/40 bg-[#081a14] pl-1 pr-1.5 py-0.5">
+                          <img
+                            src={raw.imageUrl}
+                            alt="Miniatura"
+                            onClick={() => fileInputRefs.current[calc.id]?.click()}
+                            className="h-5 w-5 rounded-full object-cover cursor-pointer border border-[#1d4034]"
+                            title="Clic para cambiar imagen"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onUpdateItem(calc.id, { imageUrl: '' })}
+                            className="text-[#a8b5b0] hover:text-rose-400 transition-colors"
+                            title="Quitar imagen"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => fileInputRefs.current[calc.id]?.click()}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#1d4034] bg-[#081a14]/70 px-2 py-0.5 text-[10px] font-medium text-[#a8b5b0] hover:border-[#57cc99]/40 hover:text-white transition-colors"
+                          title="Adjuntar imagen pequeña a esta fila"
+                        >
+                          <ImagePlus className="h-2.5 w-2.5" /> + Imagen
+                        </button>
+                      )}
+                    </div>
+
+                    {expandedDetails[calc.id] && (
+                      <div className="mt-1.5 rounded-xl border border-[#1d4034] bg-[#081a14] p-2 shadow-inner">
+                        <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[#1d4034]/70 pb-1">
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateItem(calc.id, {
+                                  additionalDetails: formatListLines(raw.additionalDetails || '', 'bullets'),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-[#1d4034] bg-[#143028] px-1.5 py-0.5 text-[10px] font-semibold text-[#a8b5b0] hover:border-[#57cc99] hover:text-white transition-colors"
+                              title="Aplicar o quitar viñetas (•)"
+                            >
+                              <List className="h-3 w-3 text-[#57cc99]" /> Viñetas
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateItem(calc.id, {
+                                  additionalDetails: formatListLines(raw.additionalDetails || '', 'numbers'),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-[#1d4034] bg-[#143028] px-1.5 py-0.5 text-[10px] font-semibold text-[#a8b5b0] hover:border-[#57cc99] hover:text-white transition-colors"
+                              title="Aplicar o quitar lista numerada (1. 2. 3.)"
+                            >
+                              <ListOrdered className="h-3 w-3 text-[#57cc99]" /> Números
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => toggleDetails(calc.id)}
+                            className="inline-flex items-center gap-0.5 text-[10px] text-[#a8b5b0] hover:text-white"
+                          >
+                            <ChevronUp className="h-3 w-3" /> Cerrar
+                          </button>
+                        </div>
+                        <textarea
+                          rows={3}
+                          value={raw.additionalDetails || ''}
+                          onChange={(e) => onUpdateItem(calc.id, { additionalDetails: e.target.value })}
+                          onKeyDown={(e) => handleDetailsKeyDown(e, calc.id, raw.additionalDetails || '')}
+                          placeholder="Detalles adicionales (usa Viñetas o Números para listas; Enter continúa la lista)..."
+                          className="w-full resize-y rounded-lg bg-transparent text-[11px] leading-relaxed text-slate-200 placeholder-slate-500 focus:outline-none"
+                        />
+                      </div>
+                    )}
                   </td>
 
-                  <td className="py-2.5 text-center">
+                  <td className="py-2.5 text-center align-top">
                     <input
                       type="number"
                       min={1}

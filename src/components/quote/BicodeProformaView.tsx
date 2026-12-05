@@ -360,7 +360,7 @@ export function BicodeProformaView({
                 const totalVal = isSoles ? it.totalSalePriceWithIgvPen : it.totalSalePriceWithIgvUsd;
 
                 return (
-                  <tr key={it.id} className="text-slate-800">
+                  <tr key={it.id} className="text-slate-800 align-top">
                     <td className="py-2 px-2 text-center text-slate-500">{idx + 1}</td>
                     <td className="py-2 px-2 text-slate-600 font-semibold text-[10px]">UNIDADES</td>
                     <td className="py-2 px-2 font-mono text-slate-900">
@@ -371,7 +371,25 @@ export function BicodeProformaView({
                         </div>
                       )}
                     </td>
-                    <td className="py-2 px-3 uppercase text-slate-700 text-[10px] leading-tight">{it.description}</td>
+                    <td className="py-2 px-3 text-slate-700 text-[10px] leading-tight">
+                      <div className="flex items-start gap-2">
+                        {it.imageUrl && (
+                          <img
+                            src={it.imageUrl}
+                            alt=""
+                            className="h-9 w-9 shrink-0 rounded border border-slate-200 object-contain bg-white"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="uppercase">{it.description}</div>
+                          {it.additionalDetails && it.additionalDetails.trim() && (
+                            <div className="mt-1 whitespace-pre-line text-[9px] leading-snug text-slate-600">
+                              {it.additionalDetails}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </td>
                     <td className="py-2 px-2 text-right font-mono">{it.quantity.toFixed(2)}</td>
                     <td className="py-2 px-2 text-right font-mono font-medium">{unitVal.toFixed(2)}</td>
                     <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">

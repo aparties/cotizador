@@ -374,6 +374,8 @@ export default function Home() {
                   id: it.id,
                   partNumber: it.partNumber,
                   description: it.description,
+                  additionalDetails: it.additionalDetails || '',
+                  imageUrl: it.imageUrl || '',
                   quantity: it.quantity,
                   baseUnitCostUsd: Number(it.baseUnitCostUsd),
                   adValoremRate: Number(it.adValoremRate),
