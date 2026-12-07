@@ -13,12 +13,16 @@ type Props = {
 export function QuoteHistoryModal({ isOpen, onClose, onSelectQuoteToView }: Props) {
   const [quotes, setQuotes] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fetchQuotes = async () => {
     setIsLoading(true);
+    setErrorMsg(null);
     const res = await getRecentQuotes();
     if (res.success) {
       setQuotes(res.quotes);
+    } else {
+      setErrorMsg((res as { error?: string }).error || 'No se pudieron cargar las cotizaciones.');
     }
     setIsLoading(false);
   };
@@ -66,6 +70,10 @@ export function QuoteHistoryModal({ isOpen, onClose, onSelectQuoteToView }: Prop
         <div className="max-h-[60vh] overflow-y-auto">
           {isLoading ? (
             <div className="py-12 text-center text-xs text-[#a8b5b0]">Cargando cotizaciones desde Neon...</div>
+          ) : errorMsg ? (
+            <div className="py-12 text-center text-xs text-rose-400">
+              ⚠️ {errorMsg}
+            </div>
           ) : quotes.length === 0 ? (
             <div className="py-12 text-center text-xs text-[#a8b5b0]">
               <FileText className="mx-auto h-8 w-8 text-[#57cc99]/40 mb-2" />

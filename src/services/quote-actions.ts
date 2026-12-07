@@ -201,10 +201,10 @@ export async function saveQuoteToDatabase(input: SaveQuoteInput): Promise<SaveQu
 export async function getRecentQuotes() {
   try {
     if (!process.env.DATABASE_URL) {
-      return { success: false, quotes: [] };
+      return { success: false, quotes: [], error: 'DATABASE_URL no está configurada.' };
     }
     const quotes = await prisma.quote.findMany({
-      take: 10,
+      take: 100,
       orderBy: { createdAt: 'desc' },
       include: { items: true },
     });
@@ -212,7 +212,11 @@ export async function getRecentQuotes() {
     return { success: true, quotes: JSON.parse(JSON.stringify(quotes)) };
   } catch (error) {
     console.error('Error fetching recent quotes from Neon:', error);
-    return { success: false, quotes: [] };
+    return {
+      success: false,
+      quotes: [],
+      error: error instanceof Error ? error.message : 'Error al consultar Neon PostgreSQL.',
+    };
   }
 }
 
