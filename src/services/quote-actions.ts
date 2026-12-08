@@ -220,6 +220,193 @@ export async function getRecentQuotes() {
   }
 }
 
+export interface MonthlyQuoteItemSummary {
+  id: string;
+  code: string;
+  clientBusinessName: string;
+  clientRuc: string;
+  origin: string;
+  status: string;
+  issueDate: string;
+  subtotalGravadoUsd: number;
+  totalAmountUsd: number;
+  totalCostLandedUsd: number;
+  grossProfitUsd: number;
+  itemsCount: number;
+}
+
+export interface MonthlyClientSummary {
+  clientBusinessName: string;
+  clientRuc: string;
+  quotesCount: number;
+  totalUsd: number;
+}
+
+export interface MonthlyStatBucket {
+  monthKey: string; // YYYY-MM
+  year: number;
+  month: number; // 1-12
+  label: string; // e.g. "Dic 2026"
+  quotesCount: number;
+  importacionCount: number;
+  nacionalCount: number;
+  subtotalGravadoUsd: number;
+  igvAmountUsd: number;
+  totalAmountUsd: number;
+  totalCostLandedUsd: number;
+  grossProfitUsd: number;
+  avgMarginPct: number;
+  topClients: MonthlyClientSummary[];
+  quotes: MonthlyQuoteItemSummary[];
+}
+
+export interface MonthlyDashboardResult {
+  success: boolean;
+  months: MonthlyStatBucket[];
+  years: number[];
+  error?: string;
+}
+
+const MONTH_NAMES_ES = [
+  'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
+  'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
+];
+
+export async function getMonthlyDashboardStats(): Promise<MonthlyDashboardResult> {
+  try {
+    if (!process.env.DATABASE_URL) {
+      return { success: false, months: [], years: [], error: 'DATABASE_URL no está configurada.' };
+    }
+
+    const quotes = await prisma.quote.findMany({
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        code: true,
+        status: true,
+        origin: true,
+        clientRuc: true,
+        clientBusinessName: true,
+        issueDate: true,
+        createdAt: true,
+        subtotalGravadoUsd: true,
+        igvAmountUsd: true,
+        totalAmountUsd: true,
+        totalCostLandedUsd: true,
+        grossProfitUsd: true,
+        _count: {
+          select: { items: true },
+        },
+      },
+    });
+
+    const bucketMap = new Map<string, MonthlyStatBucket>();
+    const yearsSet = new Set<number>();
+
+    for (const q of quotes) {
+      const d = q.issueDate || q.createdAt;
+      const year = d.getUTCFullYear();
+      const month = d.getUTCMonth() + 1;
+      const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+      yearsSet.add(year);
+
+      let bucket = bucketMap.get(monthKey);
+      if (!bucket) {
+        bucket = {
+          monthKey,
+          year,
+          month,
+          label: `${MONTH_NAMES_ES[month - 1]} ${year}`,
+          quotesCount: 0,
+          importacionCount: 0,
+          nacionalCount: 0,
+          subtotalGravadoUsd: 0,
+          igvAmountUsd: 0,
+          totalAmountUsd: 0,
+          totalCostLandedUsd: 0,
+          grossProfitUsd: 0,
+          avgMarginPct: 0,
+          topClients: [],
+          quotes: [],
+        };
+        bucketMap.set(monthKey, bucket);
+      }
+
+      const subtotal = Number(q.subtotalGravadoUsd) || 0;
+      const igv = Number(q.igvAmountUsd) || 0;
+      const total = Number(q.totalAmountUsd) || 0;
+      const cost = Number(q.totalCostLandedUsd) || 0;
+      const profit = Number(q.grossProfitUsd) || 0;
+
+      bucket.quotesCount += 1;
+      if (q.origin === 'IMPORTACION') bucket.importacionCount += 1;
+      else bucket.nacionalCount += 1;
+
+      bucket.subtotalGravadoUsd += subtotal;
+      bucket.igvAmountUsd += igv;
+      bucket.totalAmountUsd += total;
+      bucket.totalCostLandedUsd += cost;
+      bucket.grossProfitUsd += profit;
+
+      bucket.quotes.push({
+        id: q.id,
+        code: q.code,
+        clientBusinessName: q.clientBusinessName,
+        clientRuc: q.clientRuc,
+        origin: q.origin,
+        status: q.status,
+        issueDate: d.toISOString(),
+        subtotalGravadoUsd: subtotal,
+        totalAmountUsd: total,
+        totalCostLandedUsd: cost,
+        grossProfitUsd: profit,
+        itemsCount: q._count.items,
+      });
+    }
+
+    const months = Array.from(bucketMap.values())
+      .map((b) => {
+        b.avgMarginPct =
+          b.subtotalGravadoUsd > 0 ? (b.grossProfitUsd / b.subtotalGravadoUsd) * 100 : 0;
+
+        const clientMap = new Map<string, MonthlyClientSummary>();
+        for (const q of b.quotes) {
+          const key = q.clientRuc || q.clientBusinessName;
+          const existing = clientMap.get(key);
+          if (existing) {
+            existing.quotesCount += 1;
+            existing.totalUsd += q.totalAmountUsd;
+          } else {
+            clientMap.set(key, {
+              clientBusinessName: q.clientBusinessName,
+              clientRuc: q.clientRuc,
+              quotesCount: 1,
+              totalUsd: q.totalAmountUsd,
+            });
+          }
+        }
+        b.topClients = Array.from(clientMap.values())
+          .sort((a, bClient) => bClient.totalUsd - a.totalUsd)
+          .slice(0, 5);
+
+        return b;
+      })
+      .sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+
+    const years = Array.from(yearsSet).sort((a, b) => b - a);
+
+    return { success: true, months, years };
+  } catch (error) {
+    console.error('Error fetching monthly dashboard stats:', error);
+    return {
+      success: false,
+      months: [],
+      years: [],
+      error: error instanceof Error ? error.message : 'Error al consultar estadísticas mensuales.',
+    };
+  }
+}
+
 export async function batchResolveDescriptions(
   items: { partNumber: string; hasUserDescription: boolean; description?: string }[]
 ) {

@@ -21,9 +21,10 @@ import { saveQuoteToDatabase } from '@/services/quote-actions';
 import { getQuickDescription } from '@/utils/industrial-catalog';
 import { classifySunatTariff } from '@/utils/sunat-tariffs';
 import Logo from '@/components/Logo';
-import { Sparkles, History, FileSpreadsheet, Wand2 } from 'lucide-react';
+import { Sparkles, History, FileSpreadsheet, Wand2, BarChart3 } from 'lucide-react';
 import { ImportExcelModal } from '@/components/quote/ImportExcelModal';
 import { CodeGeneratorModal } from '@/components/quote/CodeGeneratorModal';
+import { MonthlyDashboardModal } from '@/components/quote/MonthlyDashboardModal';
 
 export default function Home() {
   const [isPasteOpen, setIsPasteOpen] = useState(false);
@@ -31,6 +32,7 @@ export default function Home() {
   const [isPrintOpen, setIsPrintOpen] = useState(false);
   const [isCashFlowOpen, setIsCashFlowOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isDashboardOpen, setIsDashboardOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [currentQuoteCode, setCurrentQuoteCode] = useState('0002-001');
@@ -274,6 +276,15 @@ export default function Home() {
 
               <button
                 type="button"
+                onClick={() => setIsDashboardOpen(true)}
+                className="flex items-center gap-1.5 rounded-full border border-[#1d4034] bg-[#143028] px-4 py-2 text-xs font-semibold text-slate-200 hover:border-[#57cc99] hover:text-white transition-all shadow-md"
+                title="Ver estadísticas mensuales de proformas, ventas y utilidad"
+              >
+                <BarChart3 className="h-4 w-4 text-[#57cc99]" /> Dashboard Mensual
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setIsHistoryOpen(true)}
                 className="flex items-center gap-1.5 rounded-full border border-[#1d4034] bg-[#143028] px-4 py-2 text-xs font-semibold text-slate-200 hover:border-[#57cc99] hover:text-white transition-all shadow-md"
               >
@@ -395,6 +406,12 @@ export default function Home() {
         summary={summary}
         customer={selectedCustomer}
         quoteNumber={currentQuoteCode}
+      />
+
+      {/* Modal Dashboard de Estadísticas por Mes */}
+      <MonthlyDashboardModal
+        isOpen={isDashboardOpen}
+        onClose={() => setIsDashboardOpen(false)}
       />
 
       {/* Modal para importar inventario Excel / Keyfacil */}
