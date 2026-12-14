@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import customersData from '@/data/seed-customers.json';
+import { saveCustomerToDatabase, searchCustomersInDb } from '@/services/quote-actions';
 import { Building2, Search, UserPlus, Check, X } from 'lucide-react';
 
 export interface SelectedCustomer {
@@ -21,6 +22,9 @@ type Props = {
 export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) {
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [dbResults, setDbResults] = useState<SelectedCustomer[]>([]);
 
   const [newCust, setNewCust] = useState({
     ruc: '',
@@ -30,24 +34,100 @@ export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) 
     paymentCondition: 'CRÉDITO',
   });
 
-  const searchResults = searchTerm.length >= 2
-    ? customersData.filter((c) =>
-        c.ruc.includes(searchTerm) ||
-        c.businessName.toUpperCase().includes(searchTerm.toUpperCase())
-      ).slice(0, 8)
-    : [];
-
-  const handleSaveNew = () => {
-    if (!newCust.ruc || !newCust.businessName) {
-      alert('RUC y Razón Social son requeridos.');
+  useEffect(() => {
+    const clean = searchTerm.trim();
+    if (clean.length < 2) {
+      setDbResults([]);
       return;
     }
-    onSelectCustomer({
-      ruc: newCust.ruc,
-      businessName: newCust.businessName,
-      address: newCust.address,
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const rows = await searchCustomersInDb(clean);
+      if (!cancelled) {
+        setDbResults(rows);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchTerm]);
+
+  const searchResults = useMemo(() => {
+    const clean = searchTerm.trim();
+    if (clean.length < 2) return [];
+
+    const seen = new Set<string>();
+    const combined: SelectedCustomer[] = [];
+
+    for (const c of dbResults) {
+      if (!seen.has(c.ruc)) {
+        seen.add(c.ruc);
+        combined.push(c);
+      }
+    }
+
+    const upper = clean.toUpperCase();
+    for (const c of customersData) {
+      if (combined.length >= 8) break;
+      if (
+        !seen.has(c.ruc) &&
+        (c.ruc.includes(clean) || c.businessName.toUpperCase().includes(upper))
+      ) {
+        seen.add(c.ruc);
+        combined.push({
+          ruc: c.ruc,
+          businessName: c.businessName,
+          address: c.address,
+          paymentTerm: '60 DÍAS',
+          paymentCondition: 'CRÉDITO',
+        });
+      }
+    }
+
+    return combined.slice(0, 8);
+  }, [searchTerm, dbResults]);
+
+  const handleSaveNew = async () => {
+    const cleanRuc = newCust.ruc.trim();
+    const cleanName = newCust.businessName.trim();
+    if (!cleanRuc || !cleanName) {
+      setSaveError('RUC y Razón Social son requeridos.');
+      return;
+    }
+
+    setIsSaving(true);
+    setSaveError(null);
+
+    const res = await saveCustomerToDatabase({
+      ruc: cleanRuc,
+      businessName: cleanName,
+      address: newCust.address.trim(),
       paymentTerm: newCust.paymentTerm,
       paymentCondition: newCust.paymentCondition,
+    });
+
+    setIsSaving(false);
+
+    if (!res.success || !res.customer) {
+      setSaveError(res.error || 'No se pudo guardar el cliente.');
+      return;
+    }
+
+    onSelectCustomer({
+      id: res.customer.id,
+      ruc: res.customer.ruc,
+      businessName: res.customer.businessName,
+      address: res.customer.address,
+      paymentTerm: res.customer.defaultPaymentTerm,
+      paymentCondition: res.customer.defaultCondition,
+    });
+    setNewCust({
+      ruc: '',
+      businessName: '',
+      address: '',
+      paymentTerm: '60 DÍAS',
+      paymentCondition: 'CRÉDITO',
     });
     setIsModalOpen(false);
   };
@@ -61,7 +141,10 @@ export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) 
         </div>
         <button
           type="button"
-          onClick={() => setIsModalOpen(true)}
+          onClick={() => {
+            setSaveError(null);
+            setIsModalOpen(true);
+          }}
           className="flex items-center gap-1 rounded-full bg-[#57cc99]/20 px-3 py-1 text-xs font-semibold text-[#57cc99] hover:bg-[#57cc99] hover:text-[#0b241c] transition-all"
         >
           <UserPlus className="h-3.5 w-3.5" /> + Nuevo RUC
@@ -86,11 +169,12 @@ export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) 
                 type="button"
                 onClick={() => {
                   onSelectCustomer({
+                    id: cust.id,
                     ruc: cust.ruc,
                     businessName: cust.businessName,
                     address: cust.address,
-                    paymentTerm: '60 DÍAS',
-                    paymentCondition: 'CRÉDITO',
+                    paymentTerm: cust.paymentTerm || '60 DÍAS',
+                    paymentCondition: cust.paymentCondition || 'CRÉDITO',
                   });
                   setSearchTerm('');
                 }}
@@ -148,10 +232,15 @@ export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) 
           <div className="w-full max-w-lg rounded-[36px] border border-[#1d4034] bg-[#143028] p-6 shadow-2xl space-y-4">
             <div className="flex justify-between items-center pb-2 border-b border-[#1d4034]">
               <h3 className="font-bold text-white text-base">Registrar Nuevo Cliente</h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-[#a8b5b0] hover:text-white">
+              <button type="button" onClick={() => setIsModalOpen(false)} className="text-[#a8b5b0] hover:text-white">
                 <X className="h-5 w-5" />
               </button>
             </div>
+            {saveError && (
+              <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                ⚠️ {saveError}
+              </div>
+            )}
             <div className="space-y-3">
               <div>
                 <label className="text-[11px] font-semibold text-[#57cc99]">RUC (11 Dígitos)</label>
@@ -196,9 +285,10 @@ export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) 
               <button
                 type="button"
                 onClick={handleSaveNew}
-                className="rounded-full bg-[#57cc99] px-6 py-2 text-xs font-bold text-[#0b241c] hover:bg-[#80ed99]"
+                disabled={isSaving}
+                className="rounded-full bg-[#57cc99] px-6 py-2 text-xs font-bold text-[#0b241c] hover:bg-[#80ed99] disabled:opacity-60"
               >
-                Guardar Cliente
+                {isSaving ? 'Guardando...' : 'Guardar Cliente'}
               </button>
             </div>
           </div>

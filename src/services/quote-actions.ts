@@ -407,6 +407,119 @@ export async function getMonthlyDashboardStats(): Promise<MonthlyDashboardResult
   }
 }
 
+export interface SaveCustomerInput {
+  ruc: string;
+  businessName: string;
+  address: string;
+  paymentTerm?: string;
+  paymentCondition?: string;
+}
+
+export async function saveCustomerToDatabase(input: SaveCustomerInput): Promise<{
+  success: boolean;
+  customer?: {
+    id: string;
+    ruc: string;
+    businessName: string;
+    address: string;
+    defaultPaymentTerm: string;
+    defaultCondition: string;
+  };
+  error?: string;
+}> {
+  const cleanRuc = input.ruc.trim();
+  const cleanName = input.businessName.trim();
+  const cleanAddress = input.address.trim();
+
+  if (!cleanRuc || !cleanName) {
+    return { success: false, error: 'RUC y Razón Social son requeridos.' };
+  }
+
+  if (!process.env.DATABASE_URL) {
+    return { success: false, error: 'DATABASE_URL no está configurada.' };
+  }
+
+  try {
+    const saved = await withTimeout(
+      prisma.customer.upsert({
+        where: { ruc: cleanRuc },
+        update: {
+          businessName: cleanName,
+          address: cleanAddress || 'LIMA - PERÚ',
+          ...(input.paymentTerm ? { defaultPaymentTerm: input.paymentTerm } : {}),
+          ...(input.paymentCondition ? { defaultCondition: input.paymentCondition } : {}),
+        },
+        create: {
+          ruc: cleanRuc,
+          businessName: cleanName,
+          address: cleanAddress || 'LIMA - PERÚ',
+          defaultPaymentTerm: input.paymentTerm || '60 DÍAS',
+          defaultCondition: input.paymentCondition || 'CRÉDITO',
+        },
+      }),
+      10000,
+      'Tiempo de espera agotado al guardar cliente en Neon PostgreSQL.'
+    );
+
+    return {
+      success: true,
+      customer: {
+        id: saved.id,
+        ruc: saved.ruc,
+        businessName: saved.businessName,
+        address: saved.address,
+        defaultPaymentTerm: saved.defaultPaymentTerm,
+        defaultCondition: saved.defaultCondition,
+      },
+    };
+  } catch (error) {
+    console.error('Error guardando cliente en Neon:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'No se pudo guardar el cliente en Neon.',
+    };
+  }
+}
+
+export async function searchCustomersInDb(query: string): Promise<
+  Array<{
+    id?: string;
+    ruc: string;
+    businessName: string;
+    address: string;
+    paymentTerm: string;
+    paymentCondition: string;
+  }>
+> {
+  const clean = query.trim();
+  if (clean.length < 2 || !process.env.DATABASE_URL) return [];
+
+  try {
+    const rows = await prisma.customer.findMany({
+      where: {
+        OR: [
+          { ruc: { contains: clean, mode: 'insensitive' } },
+          { businessName: { contains: clean, mode: 'insensitive' } },
+        ],
+      },
+      take: 8,
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    return rows.map((c) => ({
+      id: c.id,
+      ruc: c.ruc,
+      businessName: c.businessName,
+      address: c.address,
+      paymentTerm: c.defaultPaymentTerm,
+      paymentCondition: c.defaultCondition,
+    }));
+  } catch (err) {
+    console.warn('Error buscando clientes en Neon:', err);
+    return [];
+  }
+}
+
 export async function batchResolveDescriptions(
   items: { partNumber: string; hasUserDescription: boolean; description?: string }[]
 ) {
