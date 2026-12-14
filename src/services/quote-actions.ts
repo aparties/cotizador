@@ -415,6 +415,92 @@ export interface SaveCustomerInput {
   paymentCondition?: string;
 }
 
+export async function lookupRucSunat(ruc: string): Promise<{
+  success: boolean;
+  businessName?: string;
+  address?: string;
+  estado?: string;
+  condicion?: string;
+  error?: string;
+}> {
+  const clean = ruc.trim();
+  if (!/^\d{11}$/.test(clean)) {
+    return { success: false, error: 'El RUC debe tener 11 dígitos numéricos.' };
+  }
+
+  try {
+    // 1. Verificar primero en nuestra BD local si ya existe
+    if (process.env.DATABASE_URL) {
+      const existing = await prisma.customer.findUnique({
+        where: { ruc: clean },
+      });
+      if (existing) {
+        return {
+          success: true,
+          businessName: existing.businessName,
+          address: existing.address,
+          estado: 'EN BASE DE DATOS',
+        };
+      }
+    }
+
+    // 2. Consultar API pública SUNAT (apis.net.pe)
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(`https://api.apis.net.pe/v1/ruc?numero=${clean}`, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) {
+      return {
+        success: false,
+        error: res.status === 404 ? 'RUC no encontrado en SUNAT.' : `Error consultando SUNAT (${res.status}).`,
+      };
+    }
+
+    const data = (await res.json()) as {
+      nombre?: string;
+      direccion?: string;
+      distrito?: string;
+      provincia?: string;
+      departamento?: string;
+      estado?: string;
+      condicion?: string;
+    };
+
+    if (!data?.nombre) {
+      return { success: false, error: 'No se encontró Razón Social para este RUC.' };
+    }
+
+    const baseDir = (data.direccion || '').trim();
+    const ubigeoParts = [data.departamento, data.provincia, data.distrito]
+      .map((s) => (s || '').trim())
+      .filter((s) => s && s !== '-');
+    const uniqueUbigeo = Array.from(new Set(ubigeoParts)).join(' ');
+    const fullAddress =
+      baseDir && uniqueUbigeo && !baseDir.toUpperCase().includes(uniqueUbigeo.toUpperCase())
+        ? `${baseDir} - ${uniqueUbigeo}`
+        : baseDir || uniqueUbigeo || 'LIMA - PERÚ';
+
+    return {
+      success: true,
+      businessName: data.nombre.trim(),
+      address: fullAddress,
+      estado: data.estado,
+      condicion: data.condicion,
+    };
+  } catch (error) {
+    console.error('Error consultando RUC online:', error);
+    return {
+      success: false,
+      error: 'No se pudo consultar el RUC en línea. Puedes ingresar los datos manualmente.',
+    };
+  }
+}
+
 export async function saveCustomerToDatabase(input: SaveCustomerInput): Promise<{
   success: boolean;
   customer?: {

@@ -2,8 +2,12 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import customersData from '@/data/seed-customers.json';
-import { saveCustomerToDatabase, searchCustomersInDb } from '@/services/quote-actions';
-import { Building2, Search, UserPlus, Check, X } from 'lucide-react';
+import {
+  saveCustomerToDatabase,
+  searchCustomersInDb,
+  lookupRucSunat,
+} from '@/services/quote-actions';
+import { Building2, Search, UserPlus, Check, X, Loader2 } from 'lucide-react';
 
 export interface SelectedCustomer {
   id?: string;
@@ -23,6 +27,8 @@ export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) 
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isLookingUpRuc, setIsLookingUpRuc] = useState(false);
+  const [rucStatusMsg, setRucStatusMsg] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [dbResults, setDbResults] = useState<SelectedCustomer[]>([]);
 
@@ -88,6 +94,28 @@ export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) 
     return combined.slice(0, 8);
   }, [searchTerm, dbResults]);
 
+  const handleLookupRuc = async (rucValue: string) => {
+    const clean = rucValue.replace(/\D/g, '');
+    if (clean.length !== 11) return;
+    setIsLookingUpRuc(true);
+    setSaveError(null);
+    setRucStatusMsg(null);
+    const res = await lookupRucSunat(clean);
+    setIsLookingUpRuc(false);
+    if (res.success && res.businessName) {
+      setNewCust((prev) => ({
+        ...prev,
+        ruc: clean,
+        businessName: res.businessName || prev.businessName,
+        address: res.address || prev.address,
+      }));
+      const statusParts = [res.estado, res.condicion].filter(Boolean).join(' · ');
+      setRucStatusMsg(statusParts || 'Encontrado en SUNAT');
+    } else {
+      setRucStatusMsg(res.error || 'No encontrado');
+    }
+  };
+
   const handleSaveNew = async () => {
     const cleanRuc = newCust.ruc.trim();
     const cleanName = newCust.businessName.trim();
@@ -143,6 +171,7 @@ export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) 
           type="button"
           onClick={() => {
             setSaveError(null);
+            setRucStatusMsg(null);
             setIsModalOpen(true);
           }}
           className="flex items-center gap-1 rounded-full bg-[#57cc99]/20 px-3 py-1 text-xs font-semibold text-[#57cc99] hover:bg-[#57cc99] hover:text-[#0b241c] transition-all"
@@ -243,15 +272,42 @@ export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) 
             )}
             <div className="space-y-3">
               <div>
-                <label className="text-[11px] font-semibold text-[#57cc99]">RUC (11 Dígitos)</label>
-                <input
-                  type="text"
-                  maxLength={11}
-                  value={newCust.ruc}
-                  onChange={(e) => setNewCust({ ...newCust, ruc: e.target.value })}
-                  placeholder="20605524126"
-                  className="w-full rounded-2xl border border-[#1d4034] bg-[#081a14] px-4 py-2 text-xs font-mono text-white focus:border-[#57cc99] focus:outline-none"
-                />
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-semibold text-[#57cc99]">RUC (11 Dígitos)</label>
+                  {isLookingUpRuc ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] text-[#57cc99]">
+                      <Loader2 className="h-3 w-3 animate-spin" /> Consultando SUNAT...
+                    </span>
+                  ) : rucStatusMsg ? (
+                    <span className="text-[10px] font-semibold text-[#80ed99]">{rucStatusMsg}</span>
+                  ) : null}
+                </div>
+                <div className="mt-1 flex gap-2">
+                  <input
+                    type="text"
+                    maxLength={11}
+                    value={newCust.ruc}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, '');
+                      setNewCust({ ...newCust, ruc: val });
+                      setRucStatusMsg(null);
+                      if (val.length === 11) {
+                        handleLookupRuc(val);
+                      }
+                    }}
+                    placeholder="20605524126"
+                    className="flex-1 rounded-2xl border border-[#1d4034] bg-[#081a14] px-4 py-2 text-xs font-mono text-white focus:border-[#57cc99] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleLookupRuc(newCust.ruc)}
+                    disabled={isLookingUpRuc || newCust.ruc.trim().length !== 11}
+                    className="rounded-2xl border border-[#57cc99]/40 bg-[#57cc99]/15 px-3 py-2 text-[11px] font-bold text-[#57cc99] hover:bg-[#57cc99] hover:text-[#0b241c] disabled:opacity-40 transition-colors"
+                    title="Consultar Razón Social y Dirección en SUNAT"
+                  >
+                    Buscar SUNAT
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="text-[11px] font-semibold text-[#57cc99]">Razón Social</label>
