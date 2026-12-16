@@ -50,6 +50,7 @@ export interface CalculatedItem {
   totalSalePriceNetUsd: number;
   totalSalePriceWithIgvUsd: number;
   unitSalePriceNetPen: number;
+  totalSalePriceNetPen: number;
   totalSalePriceWithIgvPen: number;
   unitProfitUsd: number;
   totalProfitUsd: number;
@@ -84,6 +85,8 @@ export const MARGIN_PROFILES = {
   CLIENTE_FINAL: { label: 'Cliente Estándar (45%)', markup: 45 },
   CRITICO_STOCK: { label: 'Stock / Inmediato (65%)', markup: 65 },
 } as const;
+
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 export function calculateQuote(
   items: RawItemInput[],
@@ -134,21 +137,23 @@ export function calculateQuote(
       (item.baseUnitCostUsd || 0) + freightUnit + expensesUnit + adValoremUnit;
     const totalLandedCostUsd = landedUnitCostUsd * qty;
 
-    let unitSalePriceNetUsd = 0;
     const marginRate = (item.marginRatePct || 0) / 100;
+    const rawUnitSalePriceNetUsd =
+      params.marginStrategy === 'MARKUP'
+        ? landedUnitCostUsd * (1 + marginRate)
+        : marginRate < 1
+        ? landedUnitCostUsd / (1 - marginRate)
+        : landedUnitCostUsd;
 
-    if (params.marginStrategy === 'MARKUP') {
-      unitSalePriceNetUsd = landedUnitCostUsd * (1 + marginRate);
-    } else {
-      unitSalePriceNetUsd = marginRate < 1 ? landedUnitCostUsd / (1 - marginRate) : landedUnitCostUsd;
-    }
+    const unitSalePriceNetUsd = round2(rawUnitSalePriceNetUsd);
 
-    const totalSalePriceNetUsd = unitSalePriceNetUsd * qty;
-    const totalSalePriceWithIgvUsd = totalSalePriceNetUsd * (1 + IGV_RATE);
+    const totalSalePriceNetUsd = round2(unitSalePriceNetUsd * qty);
+    const totalSalePriceWithIgvUsd = round2(totalSalePriceNetUsd * (1 + IGV_RATE));
 
     const tc = params.exchangeRatePen || 3.75;
-    const unitSalePriceNetPen = unitSalePriceNetUsd * tc;
-    const totalSalePriceWithIgvPen = totalSalePriceWithIgvUsd * tc;
+    const unitSalePriceNetPen = round2(rawUnitSalePriceNetUsd * tc);
+    const totalSalePriceNetPen = round2(unitSalePriceNetPen * qty);
+    const totalSalePriceWithIgvPen = round2(totalSalePriceNetPen * (1 + IGV_RATE));
 
     const unitProfitUsd = unitSalePriceNetUsd - landedUnitCostUsd;
     const totalProfitUsd = totalSalePriceNetUsd - totalLandedCostUsd;
@@ -171,11 +176,12 @@ export function calculateQuote(
       proratedExpensesUnitUsd: Number(expensesUnit.toFixed(4)),
       landedUnitCostUsd: Number(landedUnitCostUsd.toFixed(4)),
       totalLandedCostUsd: Number(totalLandedCostUsd.toFixed(4)),
-      unitSalePriceNetUsd: Number(unitSalePriceNetUsd.toFixed(2)),
-      totalSalePriceNetUsd: Number(totalSalePriceNetUsd.toFixed(2)),
-      totalSalePriceWithIgvUsd: Number(totalSalePriceWithIgvUsd.toFixed(2)),
-      unitSalePriceNetPen: Number(unitSalePriceNetPen.toFixed(2)),
-      totalSalePriceWithIgvPen: Number(totalSalePriceWithIgvPen.toFixed(2)),
+      unitSalePriceNetUsd,
+      totalSalePriceNetUsd,
+      totalSalePriceWithIgvUsd,
+      unitSalePriceNetPen,
+      totalSalePriceNetPen,
+      totalSalePriceWithIgvPen,
       unitProfitUsd: Number(unitProfitUsd.toFixed(2)),
       totalProfitUsd: Number(totalProfitUsd.toFixed(2)),
       grossMarginPct: Number(grossMarginPct.toFixed(2)),
@@ -186,14 +192,13 @@ export function calculateQuote(
 
   const totalFobUsd = totalBaseAmount;
   const totalLandedCostUsd = calculatedItems.reduce((acc, it) => acc + it.totalLandedCostUsd, 0);
-  const subtotalNetUsd = calculatedItems.reduce((acc, it) => acc + it.totalSalePriceNetUsd, 0);
-  const totalIgvUsd = subtotalNetUsd * IGV_RATE;
-  const totalFinalUsd = subtotalNetUsd + totalIgvUsd;
+  const subtotalNetUsd = round2(calculatedItems.reduce((acc, it) => acc + it.totalSalePriceNetUsd, 0));
+  const totalIgvUsd = round2(subtotalNetUsd * IGV_RATE);
+  const totalFinalUsd = round2(subtotalNetUsd + totalIgvUsd);
 
-  const tc = params.exchangeRatePen || 3.75;
-  const subtotalNetPen = subtotalNetUsd * tc;
-  const totalIgvPen = totalIgvUsd * tc;
-  const totalFinalPen = totalFinalUsd * tc;
+  const subtotalNetPen = round2(calculatedItems.reduce((acc, it) => acc + it.totalSalePriceNetPen, 0));
+  const totalIgvPen = round2(subtotalNetPen * IGV_RATE);
+  const totalFinalPen = round2(subtotalNetPen + totalIgvPen);
 
   const totalProfitUsd = subtotalNetUsd - totalLandedCostUsd;
   const profitabilityPct =
