@@ -40,9 +40,26 @@ function addDaysToDate(dateStr: string, days: number): string {
 }
 
 function parseDaysFromTerm(term: string): number {
-  if (!term || term.toUpperCase().includes('CONTADO')) return 0;
-  const match = term.match(/\d+/);
+  if (!term) return 0;
+  const upper = term.toUpperCase().trim();
+  if (upper === 'CONTADO') return 0;
+  const daysMatch = upper.match(/(\d+)\s*D[IÍ]AS?/);
+  if (daysMatch) return parseInt(daysMatch[1], 10);
+  if (upper.includes('CONTADO') && !upper.includes('CRÉDITO') && !upper.includes('CREDITO')) {
+    return 0;
+  }
+  const match = upper.match(/\d+/);
   return match ? parseInt(match[0], 10) : 0;
+}
+
+function parseCreditPctFromText(text: string): number | null {
+  if (!text) return null;
+  const upper = text.toUpperCase();
+  const credMatch = upper.match(/(\d+)\s*%\s*(?:CR[EÉ]DITO|A\s*\d+\s*D)/);
+  if (credMatch) return Math.min(100, Math.max(0, parseInt(credMatch[1], 10)));
+  const contMatch = upper.match(/(\d+)\s*%\s*CONTADO/);
+  if (contMatch) return Math.min(100, Math.max(0, 100 - parseInt(contMatch[1], 10)));
+  return null;
 }
 
 export function BicodeProformaView({
@@ -61,6 +78,10 @@ export function BicodeProformaView({
   const initialDays = parseDaysFromTerm(initialTerm);
   const todayStr = initialIssueDate || new Date().toISOString().split('T')[0];
   const calculatedInitialDue = initialDueDate || (initialDays > 0 ? addDaysToDate(todayStr, initialDays) : todayStr);
+  const initialParsedPct =
+    parseCreditPctFromText(initialTerm) ??
+    parseCreditPctFromText(customer.paymentCondition || '') ??
+    (initialDays === 0 && initialTerm.toUpperCase().trim() === 'CONTADO' ? 0 : 100);
 
   // Estados locales editables en vivo
   const [quoteNumber, setQuoteNumber] = useState(initialQuoteNumber);
@@ -72,19 +93,38 @@ export function BicodeProformaView({
   const [paymentCondition, setPaymentCondition] = useState(
     customer.paymentCondition || (initialDays > 0 ? 'CRÉDITO' : 'CONTADO')
   );
+  const [creditPct, setCreditPct] = useState<number>(initialParsedPct);
   const [showTariffCodes, setShowTariffCodes] = useState(true);
 
   // Handlers reactivos para sincronizar Plazo de Pago con Fecha de Vencimiento y Detalle Crédito
   const handlePaymentTermChange = (newTerm: string) => {
     setPaymentTerm(newTerm);
+    const upper = newTerm.toUpperCase().trim();
     const days = parseDaysFromTerm(newTerm);
-    if (newTerm.toUpperCase().includes('CONTADO') || days === 0) {
+    const parsedPct = parseCreditPctFromText(newTerm);
+
+    if (upper === 'CONTADO') {
       setPaymentCondition('CONTADO');
+      setCreditPct(0);
       setDueDate(issueDate);
-    } else {
+    } else if (parsedPct !== null && parsedPct < 100) {
+      const contadoPct = 100 - parsedPct;
+      setPaymentCondition(`${contadoPct}% CONTADO / ${parsedPct}% CRÉDITO`);
+      setCreditPct(parsedPct);
+      setDueDate(days > 0 ? addDaysToDate(issueDate, days) : issueDate);
+    } else if (days > 0) {
       setPaymentCondition('CRÉDITO');
+      setCreditPct(100);
       setDueDate(addDaysToDate(issueDate, days));
     }
+  };
+
+  const handleMixedPaymentPreset = (contadoPct = 50, days = 30) => {
+    const credPct = 100 - contadoPct;
+    setPaymentTerm(`${contadoPct}% CONTADO / ${credPct}% ${days} DÍAS`);
+    setPaymentCondition(`${contadoPct}% CONTADO / ${credPct}% CRÉDITO`);
+    setCreditPct(credPct);
+    setDueDate(addDaysToDate(issueDate, days));
   };
 
   const handleIssueDateChange = (newIssueDate: string) => {
@@ -105,8 +145,16 @@ export function BicodeProformaView({
   const subtotalAmount = isSoles ? summary.subtotalNetPen : summary.subtotalNetUsd;
   const igvAmount = isSoles ? summary.totalIgvPen : summary.totalIgvUsd;
 
-  // Si es CONTADO, no debe mostrar Detalle Crédito
-  const isContado = paymentCondition.toUpperCase().includes('CONTADO');
+  // Si es CONTADO puro (sin parte a crédito), no debe mostrar Detalle Crédito
+  const upperCond = paymentCondition.toUpperCase().trim();
+  const isContado =
+    upperCond === 'CONTADO' ||
+    (upperCond.includes('CONTADO') &&
+      !upperCond.includes('CRÉDITO') &&
+      !upperCond.includes('CREDITO') &&
+      creditPct <= 0);
+  const isMixedPayment = !isContado && creditPct > 0 && creditPct < 100;
+  const pendingCreditAmount = Number(((totalAmount * creditPct) / 100).toFixed(2));
 
   const montoEnLetras = numberToLetters(totalAmount, currency);
 
@@ -448,7 +496,7 @@ export function BicodeProformaView({
                   type="text"
                   value={paymentTerm}
                   onChange={(e) => handlePaymentTermChange(e.target.value)}
-                  className="w-40 bg-transparent border-b border-dashed border-slate-300 hover:border-slate-800 focus:outline-none print:border-none text-slate-800 uppercase"
+                  className="min-w-[200px] flex-1 max-w-xs bg-transparent border-b border-dashed border-slate-300 hover:border-slate-800 focus:outline-none print:border-none text-slate-800 uppercase"
                 />
                 <div className="flex flex-wrap gap-1 print:hidden text-[10px]">
                   {['CONTADO', '15 DÍAS', '30 DÍAS', '45 DÍAS', '60 DÍAS'].map((term) => (
@@ -465,26 +513,44 @@ export function BicodeProformaView({
                       {term}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => handleMixedPaymentPreset(50, 30)}
+                    className={`rounded px-2 py-0.5 border transition-all ${
+                      isMixedPayment
+                        ? 'bg-[#1b5e54] text-white border-[#1b5e54] font-bold shadow-sm'
+                        : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                    }`}
+                    title="50% al Contado y 50% a Crédito 30 días"
+                  >
+                    50% Contado / 50% 30D
+                  </button>
                 </div>
               </div>
             </div>
 
             {/* Condición de Pago Editable */}
             <div className="col-span-3 font-bold text-slate-900">CONDICIÓN DE PAGO</div>
-            <div className="col-span-9 font-bold text-slate-900 flex items-center gap-2">
+            <div className="col-span-9 font-bold text-slate-900 flex flex-wrap items-center gap-2">
               <input
                 type="text"
                 value={paymentCondition}
                 onChange={(e) => {
                   const val = e.target.value;
                   setPaymentCondition(val);
-                  if (val.toUpperCase().includes('CONTADO')) {
+                  const upper = val.toUpperCase().trim();
+                  const parsedPct = parseCreditPctFromText(val);
+                  if (parsedPct !== null) {
+                    setCreditPct(parsedPct);
+                  } else if (upper === 'CONTADO') {
                     handlePaymentTermChange('CONTADO');
+                  } else if (upper.includes('CRÉDITO') || upper.includes('CREDITO')) {
+                    setCreditPct(100);
                   }
                 }}
-                className="w-40 bg-transparent border-b border-dashed border-slate-300 hover:border-slate-800 focus:outline-none print:border-none text-slate-900 font-bold uppercase"
+                className="min-w-[200px] flex-1 max-w-xs bg-transparent border-b border-dashed border-slate-300 hover:border-slate-800 focus:outline-none print:border-none text-slate-900 font-bold uppercase"
               />
-              <div className="flex gap-1 print:hidden text-[10px]">
+              <div className="flex flex-wrap gap-1 print:hidden text-[10px]">
                 <button
                   type="button"
                   onClick={() => handlePaymentTermChange('CONTADO')}
@@ -498,28 +564,59 @@ export function BicodeProformaView({
                   type="button"
                   onClick={() => {
                     const currentDays = parseDaysFromTerm(paymentTerm);
-                    handlePaymentTermChange(currentDays > 0 ? paymentTerm : '15 DÍAS');
+                    handlePaymentTermChange(currentDays > 0 ? `${currentDays} DÍAS` : '30 DÍAS');
                   }}
                   className={`rounded px-2.5 py-0.5 border transition-all ${
-                    !isContado ? 'bg-[#1b5e54] text-white border-[#1b5e54] font-bold' : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                    !isContado && !isMixedPayment ? 'bg-[#1b5e54] text-white border-[#1b5e54] font-bold' : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
                   }`}
                 >
                   Crédito
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleMixedPaymentPreset(50, parseDaysFromTerm(paymentTerm) || 30)}
+                  className={`rounded px-2.5 py-0.5 border transition-all ${
+                    isMixedPayment ? 'bg-[#1b5e54] text-white border-[#1b5e54] font-bold' : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                  }`}
+                >
+                  50% Contado / 50% Crédito
+                </button>
               </div>
             </div>
 
-            {/* Detalle Crédito (Solo si NO es CONTADO) */}
+            {/* Detalle Crédito (Solo si NO es CONTADO puro) */}
             {!isContado && (
               <>
                 <div className="col-span-3 font-bold text-slate-900 self-start pt-0.5">DETALLE CRÉDITO</div>
                 <div className="col-span-9 space-y-0.5 text-[10px]">
-                  <p>NÚMERO DE CUOTAS: 1</p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <p>NÚMERO DE CUOTAS: 1</p>
+                    <label className="inline-flex items-center gap-1 text-[9.5px] text-slate-500 print:hidden">
+                      <span>% Crédito:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={creditPct}
+                        onChange={(e) => {
+                          const pct = Math.min(100, Math.max(1, parseInt(e.target.value, 10) || 100));
+                          setCreditPct(pct);
+                        }}
+                        className="w-12 rounded border border-slate-300 px-1 py-0.5 text-center font-mono font-bold text-slate-800"
+                      />
+                      <span>%</span>
+                    </label>
+                  </div>
                   <p className="font-bold">
-                    MONTO NETO PENDIENTE DE PAGO: {currencySymbol} {totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    MONTO NETO PENDIENTE DE PAGO: {currencySymbol} {pendingCreditAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {isMixedPayment && (
+                      <span className="ml-1.5 font-normal text-slate-500">
+                        ({creditPct}% del total; {100 - creditPct}% al contado: {currencySymbol} {(totalAmount - pendingCreditAmount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                      </span>
+                    )}
                   </p>
                   <p>
-                    1- FECHA DE VENCIMIENTO: {dueDate} MONTO: {totalAmount.toFixed(2)} {currency.toUpperCase()}
+                    1- FECHA DE VENCIMIENTO: {dueDate} MONTO: {pendingCreditAmount.toFixed(2)} {currency.toUpperCase()}
                   </p>
                 </div>
               </>

@@ -237,11 +237,17 @@ export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) 
               value={selectedCustomer.paymentTerm || '60 DÍAS'}
               onChange={(e) => {
                 const term = e.target.value;
-                const isCont = term.toUpperCase().includes('CONTADO');
+                const upper = term.toUpperCase();
+                const isMixed = upper.includes('50%');
+                const isCont = upper === 'CONTADO';
                 onSelectCustomer({
                   ...selectedCustomer,
                   paymentTerm: term,
-                  paymentCondition: isCont ? 'CONTADO' : 'CRÉDITO',
+                  paymentCondition: isMixed
+                    ? '50% CONTADO / 50% CRÉDITO'
+                    : isCont
+                    ? 'CONTADO'
+                    : 'CRÉDITO',
                 });
               }}
               className="rounded-lg bg-[#143028] border border-[#1d4034] px-2 py-0.5 font-bold text-[#57cc99] text-[10px] focus:outline-none focus:border-[#57cc99] cursor-pointer"
@@ -251,6 +257,7 @@ export function CustomerSelector({ selectedCustomer, onSelectCustomer }: Props) 
               <option value="30 DÍAS">30 DÍAS</option>
               <option value="45 DÍAS">45 DÍAS</option>
               <option value="60 DÍAS">60 DÍAS</option>
+              <option value="50% CONTADO / 50% 30 DÍAS">50% CONTADO / 50% 30 DÍAS</option>
             </select>
           </div>
         </div>
